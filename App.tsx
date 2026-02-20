@@ -136,7 +136,18 @@ async function fetchPrayerTimesForDate(date: Date, latitude: number, longitude: 
     isha: t.Isha,
   };
 }
-
+async function fetchHijriDate(date: Date) {
+  const dateStr = `${String(date.getDate()).padStart(2,'0')}-${String(date.getMonth()+1).padStart(2,'0')}-${date.getFullYear()}`;
+  const response = await fetch(`https://api.aladhan.com/v1/gToH/${dateStr}`);
+  const data = await response.json();
+  const h = data.data.hijri;
+  return {
+    day: parseInt(h.day),
+    month: parseInt(h.month.number),
+    year: parseInt(h.year),
+    monthAr: h.month.ar,
+  };
+}
 function calcPrayerTimes(_date: Date) {
   return {
     fajr: '04:30', sunrise: '06:00', dhuhr: '11:54',
@@ -270,7 +281,8 @@ function toHijri(date: Date) {
   const ll2 = ll - Math.floor((30 - j) / 15) * Math.floor((17719 * j) / 50) - Math.floor(j / 16) * Math.floor((15238 * j) / 43) + 29;
   const m = Math.floor((24 * ll2) / 709);
   const d = ll2 - Math.floor((709 * m) / 24);
-  return { day: d, month: m };
+  const y = n * 30 + j + 1;
+  return { day: d, month: m, year: y };
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -622,6 +634,8 @@ export default function App() {
   const [newTaskChecklist, setNewTaskChecklist] = useState<string[]>([]);
   const [newChecklistItem, setNewChecklistItem] = useState('');
   const [loading, setLoading] = useState(false);
+  const [hijriToday, setHijriToday] = useState<{day: number, month: number, year: number, monthAr: string} | null>(null);
+  const scrollRef = useRef(null);
 
   // ── useCallback hooks ──────────────────────────────────────────────────────
 
@@ -766,6 +780,12 @@ export default function App() {
         ? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low })).coords
         : { latitude: 30.0444, longitude: 31.2357 };
       setLocation(coords);
+      try {
+        const hijri = await fetchHijriDate(new Date());
+        setHijriToday(hijri);
+      } catch (e) {
+        console.log('Hijri fetch failed, using calculation');
+      }
     }
     const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     const cachedTimes = await getPrayerTimesForDate(dateStr, coords.latitude, coords.longitude);
@@ -920,6 +940,9 @@ export default function App() {
 
   const weekDays = getMonthDays(today);
 
+  const todayIndex = weekDays.findIndex(d => d.getDate() === today.getDate() && d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear());
+  const todayScrollOffset = todayIndex * (56 + 6);
+
   const dailyPoints = structure.reduce((acc, item) => {
     if (item.type === 'checkpoint') {
       item.tasks.forEach((t: any) => {
@@ -1041,12 +1064,23 @@ export default function App() {
           </View>
         </View>
 
-        <Text style={[RTL_TEXT, { color: T.textMuted, fontSize: 11, marginBottom: 4, textAlign: 'right', paddingRight: 4, fontFamily: 'Cairo_400Regular' }]}>
-          {HIJRI_MONTHS[toHijri(today).month - 1]}
-        </Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <TouchableOpacity
+            onPress={() => { handleDateSelect(new Date()); scrollRef.current?.scrollTo({ x: todayScrollOffset, animated: true }); }}
+            style={[styles.todayButton, {
+              backgroundColor: selectedDate && today.getDate() === selectedDate.getDate() && today.getMonth() === selectedDate.getMonth() ? T.accent : T.surface,
+              borderColor: T.border, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 12,
+            }]}>
+            <Calendar size={11} color={selectedDate && today.getDate() === selectedDate.getDate() && today.getMonth() === selectedDate.getMonth() ? '#fff' : T.textSecondary} />
+            <Text style={[RTL_TEXT, { fontSize: 11, fontFamily: 'Cairo_400Regular', color: selectedDate && today.getDate() === selectedDate.getDate() && today.getMonth() === selectedDate.getMonth() ? '#fff' : T.textSecondary }]}>اليوم</Text>
+          </TouchableOpacity>
+          <Text style={[RTL_TEXT, { fontSize: 16, fontFamily: 'Cairo_700Bold', color: T.text }]}>
+            {hijriToday ? `${hijriToday.monthAr} ${hijriToday.year}` : `${HIJRI_MONTHS[toHijri(today).month - 1]} ${toHijri(today).year}`}
+          </Text>
+        </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.dayCards} contentContainerStyle={{ flexDirection: 'row', gap: 6, paddingHorizontal: 4 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.dayCards} contentContainerStyle={{ flexDirection: 'row', gap: 6, paddingHorizontal: 4 }} ref={scrollRef}>
             {weekDays.map((d, i) => {
               const isSelected = selectedDate && d.getDate() === selectedDate.getDate() && d.getMonth() === selectedDate.getMonth() && d.getFullYear() === selectedDate.getFullYear();
               const hijriInfo = toHijri(d);
@@ -1057,15 +1091,6 @@ export default function App() {
               );
             })}
           </ScrollView>
-          <TouchableOpacity
-            onPress={() => handleDateSelect(new Date())}
-            style={[styles.todayButton, {
-              backgroundColor: selectedDate && today.getDate() === selectedDate.getDate() && today.getMonth() === selectedDate.getMonth() ? T.accent : T.surface,
-              borderColor: T.border, marginLeft: 8,
-            }]}>
-            <Calendar size={11} color={selectedDate && today.getDate() === selectedDate.getDate() && today.getMonth() === selectedDate.getMonth() ? '#fff' : T.textSecondary} />
-            <Text style={[RTL_TEXT, { fontSize: 11, fontFamily: 'Cairo_400Regular', color: selectedDate && today.getDate() === selectedDate.getDate() && today.getMonth() === selectedDate.getMonth() ? '#fff' : T.textSecondary }]}>اليوم</Text>
-          </TouchableOpacity>
         </View>
       </View>
 
